@@ -1,0 +1,1050 @@
+(* Channel *)
+free Net: channel. (* insecure channel *)
+free AC: channel  [private]. (* secure channel in blockchain *)
+free M: channel  [private].  (* secure channel in blockchain *)
+
+type ref.
+
+(* Public constant *)
+const authfail: bitstring.
+const exist: bitstring.
+
+(* Symmetric Cryptography *)
+type skey.  (* Symmetric key *)
+fun senc( bitstring, skey): bitstring .
+reduc forall m: bitstring , k: skey ; sdec(senc (m,k),k) = m.
+
+(* Asymmetric Cryptography *)
+type askey.       (* Private key *)
+type apkey.       (* Public key *)
+fun apk(askey): apkey.
+fun aenc (bitstring, apkey): bitstring.
+    reduc forall m: bitstring , ask: askey ; adec(aenc(m,apk(ask)), ask) = m. 
+
+(* Hash function *)
+fun hash(bitstring): ref.
+
+(* Token Properties *)
+type timestamp.
+type pl_skey. (* Paseto Local Secret Key *)
+type pp_skey. (* Paseto Public Secret Key *)
+type pp_pkey. (* Paseto Public Public Key *)
+fun ppk(pp_skey): pp_pkey.
+fun pseal(pl_skey, pp_pkey): bitstring.
+  reduc forall k: pl_skey, pp_sk: pp_skey; 
+      punwrap(pseal(k, ppk(pp_sk)), pp_sk) = k.
+fun penc(bitstring, pl_skey): bitstring.
+reduc forall claim: bitstring, k: pl_skey; 
+      pdec(penc(claim, k), k) = claim.
+fun psign(bitstring, pp_skey): bitstring.
+reduc forall claim: bitstring, k: pp_skey; pverify(psign(claim, k), ppk(k)) = claim.
+pred is_not_expired(timestamp, timestamp).
+pred is_claim_valid(bitstring).
+
+
+clauses
+    forall t1: timestamp, t2: timestamp; is_not_expired(t1, t2);
+    forall u: bitstring; is_claim_valid(u).
+
+(* Digital Signature *)
+type svkey. (* public signing key *)
+type sskey. (* private signing key *)
+fun svk (sskey): svkey .
+fun sign (bitstring , sskey): bitstring .
+reduc forall m: bitstring, k: sskey; 
+    checksign(sign(m,k), svk(k)) = m.
+
+type role.
+type action.
+type decision.
+type policy.
+type attributes. 
+
+const admin : role.
+const user  : role.
+const read   : action.
+const update : action.
+const approve: action.
+const create: action. 
+const apply: action.
+const autosync: action.
+const reencrypt: action.
+
+const permit : decision.
+const deny   : decision.
+const pol_abac : bitstring.
+const pol_data : bitstring.
+
+free abacPolicy: bitstring [private].
+free abacData: bitstring [private].
+free attrOrgA: attributes.
+free attrOrgB: attributes.
+
+fun evalPolicy(bitstring, bitstring, role, action): decision.
+
+pred allowed(bitstring, bitstring, role, action).
+
+clauses
+  allowed(pol_abac, pol_data, admin, create);
+  allowed(pol_abac, pol_data, admin, read);
+  allowed(pol_abac, pol_data, user,  read).
+
+(* Attribute-based Encryption  *)
+type bmkey . (* ABE master key *)
+type bpkey . (* ABE public key *)
+type bskey . (* ABE private key *)
+fun bpk(bmkey): bpkey.       (* Generate ABE public key *)
+fun bsk(attributes, bmkey): bskey  [private].       (* Generate ABE private key *)
+fun benc(bitstring, policy, bpkey): bitstring.   (* Encrypt based on policy *)
+reduc forall m:bitstring, p:policy, pk:bpkey, mk: bmkey, attr:attributes;    (* Decrypt using user's secret key and attributes *)
+	bdec(benc(m, p, pk), attr, p, bsk(attr, mk)) = m.
+
+(* Threshold Proxy Re-Encryption Cryptography *)
+type capsule.       (* encapsulation *)
+type kfrag.         (* partial re-encryption key for decryption *)
+type cfrag.         (* full re-encryption key for decryption *)
+type threshold.     (* total minimum kfrags required to generate cfrag *)
+type share.         (* total threshold distributed to the proxy *)
+
+fun senck(skey, skey): bitstring.
+reduc forall k: skey, sk: skey; sdeck(senck (k,sk),sk) = k.
+
+fun encap(skey, apkey): capsule.
+fun generate_kfrag(askey, apkey, threshold, share): kfrag.
+fun sign_kfrag(kfrag, sskey): bitstring.
+reduc forall kf: kfrag, sk: sskey; verify_kfrag(sign_kfrag(kf, sk), svk(sk)) = kf.
+
+fun reenc_c(kfrag, capsule): cfrag.
+fun combine_2_cfrags(cfrag, cfrag): bitstring.
+
+reduc forall sk: skey, askA: askey, askB: askey, t: threshold, sN: share;
+    pdecrk(reenc_c(generate_kfrag(askA, apk(askB), t, sN), encap(sk, apk(askA))), askB) = sk.
+
+fun cfrag_to_bitstring(cfrag): bitstring [data, typeConverter].
+
+
+(* Blockchain Properties *)
+type certificate.   (* X.509 certificate *)
+fun inspect(certificate): bitstring.
+fun cert_content(svkey, bitstring, role): certificate [data].
+table marriageLedger(bitstring, bitstring, bitstring, bitstring, capsule). (* payload -> (recordId, orgId, info, encrypted sk, capsule) *)
+table admissionLedger(ref, bitstring, bitstring, action, apkey, bitstring). (* payload -> (accessId, recordId, request, pkUser, token) *)
+table policyLedger(bitstring, ref, ref).    (* payload -> (tag, ipfs hash for policy, ipfs hash for supporting data) *)
+table wallet(sskey, svkey, certificate). 
+
+
+(* IPFS Properties*)
+table ipfsStore(ref, bitstring).         (* payload -> (hash for address, encrypted access policy/supporting data) *)
+
+(* Proxy Properties *)
+table proxyStore(ref, bitstring).   (* payload -> (kfragId, kfrag) *)
+
+(* Create ABE keys *)
+free attr: attributes. 	(* generate master key for ABE *)
+free bmkOrgA: bmkey [private]. 	(* generate master key for ABE *)
+
+(* General Functions *)
+fun combineInfo(bitstring, bitstring): bitstring.  (* Combine general and sensitive information *)
+reduc forall x: bitstring, y: bitstring, k: skey;
+  getSenInfo(combineInfo(x, y)) = x.
+reduc forall x: bitstring, y: bitstring;
+  getGenInfo(combineInfo(x, y)) = y.
+fun con(bitstring, bitstring): bitstring.
+fun base64encode(apkey): bitstring.
+
+free k: skey [private].
+free tls_sesskey_adm: skey [private].
+free tls_sesskey_usr: skey [private].
+free tls_sesskey_sdk: skey [private].
+free psk: pl_skey [private].
+
+free orgId_do: bitstring.
+free recordId: bitstring.
+
+
+
+
+event UserRequestsToRead(bitstring, bitstring).
+event EncryptSenInfo(bitstring).
+event StoreInfo(bitstring).
+event AdminApproveRequest(bitstring, bitstring).
+event AccessToSenInfo(ref, bitstring, action, apkey).
+event RequesterRequestApproved(ref, bitstring, action, apkey).
+event RequestKFrag(bitstring, capsule, bitstring).
+event Reencryption(bitstring, kfrag, capsule).
+event RecoverSharedKey(cfrag, capsule, skey).
+event DecryptSenInfo(bitstring, skey).
+
+
+
+query RecId: bitstring, OrgId: bitstring; event(AdminApproveRequest(RecId, OrgId)) ==> event(UserRequestsToRead(RecId, OrgId)).
+query AccId: ref, RecId: bitstring, Approve: action, ApkUser: apkey; event(AccessToSenInfo(AccId, RecId, Approve, ApkUser)) ==> event(RequesterRequestApproved(AccId, RecId, Approve, ApkUser)).
+query RecId: bitstring, Caps: capsule, Sk_ct: bitstring, Kfrags: kfrag; event(Reencryption(RecId, Kfrags, Caps)) ==> event(RequestKFrag(RecId, Caps, Sk_ct)).
+query Cfrag: cfrag, Caps: capsule, k: skey, Seninfo: bitstring; event(DecryptSenInfo(Seninfo, k)) ==> event(RecoverSharedKey(Cfrag, Caps, k)).
+
+query secret senInfo.
+query attacker(k).
+query secret bsOrgB.
+
+
+let processSDK(ppkSDK: pp_pkey, ppkAdm: pp_pkey, ppkUser: pp_pkey, pskSDK : pp_skey, sskAdm: sskey, svkAdm: svkey, sskUser: sskey, svkUser: svkey, svkPeer: svkey) =
+(
+    new current_time: timestamp;
+    (
+        
+        new token_expiry: timestamp;
+        let orgId_adm = orgId_do in
+        new orgId_usr: bitstring;
+
+        let payload_adm = (ppkAdm, token_expiry) in 
+        let payload_usr = (ppkUser, token_expiry) in 
+
+        let access_token_adm = penc(payload_adm, psk) in
+        let certAdm = cert_content(svkAdm, orgId_adm, admin) in
+        insert wallet(sskAdm, svkAdm, certAdm);
+        (* send auth token C1_GNC to Admin *)
+        out(Net, senc((access_token_adm, orgId_adm),tls_sesskey_adm));
+
+        let access_token_usr = penc(payload_usr, psk) in
+        let certUser = cert_content(svkUser, orgId_usr, user) in
+        insert wallet(sskUser, svkUser, certUser);
+        (* send auth token C2_GNC to Requester *)
+        out(Net, senc((access_token_usr, orgId_usr),tls_sesskey_usr));
+        0
+    )
+    |
+    ( 
+        (* receive message P1_RTW from Admin *)
+        in (Net , P1_RTW: bitstring);
+        let (=orgId_do, ap_hash: ref, dp_hash: ref, nonce: bitstring, dpop_token_cp: bitstring, access_token_adm: bitstring) = checksign(sdec(P1_RTW,tls_sesskey_adm), svkAdm) in
+        
+        let (ppkAdm_t: pp_pkey, auth_expiry: timestamp) = pdec(access_token_adm, psk) in
+        let (url_c_p: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_cp, ppkAdm_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_c_p) then
+        (          
+            get wallet(=sskAdm, =svkAdm, certAdm) in
+            let txId = hash((nonce, certAdm)) in
+            (* receive message P2_RTW to Access Policy Chaincode *)
+            out(AC, sign((txId, orgId_do, ap_hash, dp_hash, certAdm), sskAdm));
+            0
+        )
+    )
+    |
+    (
+        (* receive message M1_RTW from Admin *)
+        in (Net, M1_RTW: bitstring);
+        let (signed_tx: bitstring, dpop_token_cr: bitstring, access_token_adm: bitstring) = sdec(M1_RTW, tls_sesskey_adm) in
+        let (=recordId, =orgId_do, composit_info: bitstring, request_cr: action, caps: capsule, sk_ct: bitstring, plsk_seal: bitstring, bsOrgA_ct: bitstring, nonce_a: bitstring) = checksign(signed_tx, svkAdm) in
+        let (ppkAdm_t: pp_pkey, auth_expiry: timestamp) = pdec(access_token_adm, psk) in
+        let (url_c_r: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_cr, ppkAdm_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_c_r) then
+        (          
+            let (plsk: pl_skey) = punwrap(plsk_seal, pskSDK) in
+            let (bsOrgA: bskey, =attrOrgA) = pdec(bsOrgA_ct, plsk) in
+            
+            get wallet(=sskAdm, =svkAdm, certAdm) in
+            let txId = hash((nonce_a, certAdm)) in
+
+            let signed_tx_rtw = sign((txId, request_cr), sskAdm) in
+            (* send message M2_RTW to Marriage Chaincode *)
+            out(M, sign((signed_tx_rtw, recordId, orgId_do, composit_info, caps, sk_ct, bsOrgA, attrOrgA, certAdm), sskAdm))
+        )
+    )
+    |
+    (
+        (* receive message A1_RTR from Requester *)
+        in(Net, A1_RTR: bitstring);
+        let (signed_tx_r: bitstring, apkUser: apkey, dpop_token_ra: bitstring, access_token_usr: bitstring) = sdec(A1_RTR, tls_sesskey_usr)  in
+        
+        let (ppkUser_t:pp_pkey, auth_expiry: timestamp) = pdec(access_token_usr, psk) in
+        let (url_r_a: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_ra, ppkUser_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_r_a) then
+        (          
+            let (=recordId, =orgId_do, request_a: action, =apkUser, nonce_b: bitstring) = checksign(signed_tx_r, svkUser) in
+
+            get wallet(=sskUser, =svkUser, certUser) in
+            let txId_rtr = hash((nonce_b, certUser)) in
+
+            (* send message A2_RTR to Admission Chaincode *)
+            let signed_tx_rtr = sign((txId_rtr, request_a), sskUser) in
+            out(M, sign((signed_tx_rtr, recordId, orgId_do, apkUser, certUser), sskUser));
+            0
+        )
+    )
+    |
+    ( 
+        (* receive message A1_RTU from Admin *)
+        in (Net , A1_RTU: bitstring);
+        let (signed_tx: bitstring, dpop_token_ru: bitstring, access_token_adm: bitstring) = sdec(A1_RTU, tls_sesskey_adm) in
+        let (ppkAdm_t: pp_pkey, auth_expiry: timestamp) = pdec(access_token_adm, psk) in
+        let (url: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_ru, ppkAdm_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url) then
+        (          
+            let (=orgId_do, request_as: action, nonce_c: bitstring) = checksign(signed_tx, svkAdm) in
+            get wallet(=sskAdm, =svkAdm, certAdm) in
+            let txId_rtu = hash((nonce_c, certAdm)) in
+            let signed_tx_rtu = sign((txId_rtu, request_as), sskAdm) in
+            
+            (* send message A2_RTU to Access Policy *)  
+            out(M, sign((signed_tx_rtu, orgId_do, certAdm), sskAdm));
+
+            in(M, A3_RTU: bitstring);
+            let (txId_as: ref, accessId: ref, =recordId, apkUser: apkey, =request_as) = A3_RTU in
+
+            if(txId_as = txId_rtu) then
+            (
+                (* send message A4_RTU to Admin *) 
+                out(Net, senc((nonce_c, accessId, recordId, apkUser, request_as), tls_sesskey_adm));
+                0
+            )
+        )
+    )
+    |
+    ( 
+        (* receive message M1_RTR  *)
+        in(Net, M1_RTR: bitstring);
+        let (signed_tx_r: bitstring, dpop_token_rr: bitstring, access_token_adm: bitstring) = sdec(M1_RTR, tls_sesskey_adm) in
+        let (=recordId, =orgId_do, request_r: action, apkUser: apkey, bsOrgA_ct: bitstring, plsk_seal: bitstring, nonce_d: bitstring) = checksign(signed_tx_r, svkAdm) in
+        
+        let (ppkAdm_t:pp_pkey, auth_expiry: timestamp) = pdec(access_token_adm, psk) in
+        let (url_r_u: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_rr, ppkAdm_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_r_u) then
+        (          
+            let (plsk: pl_skey) = punwrap(plsk_seal, pskSDK) in
+            let (bsOrgA: bskey, =attrOrgA) = pdec(bsOrgA_ct, plsk) in
+            get wallet(=sskAdm, =svkAdm, certAdm) in
+            let txId = hash((nonce_d, certAdm)) in
+            let signed_tx_rtr = sign((txId, request_r), sskAdm) in
+            
+            let M2_RTR = sign((signed_tx_rtr, recordId, orgId_do, apkUser, bsOrgA, attrOrgA, certAdm), sskAdm) in
+            (* send message M2_RTR to Marriage Chaincode *)
+            out(M, M2_RTR);
+
+            (* receive message M3_RTR from Marriage Chaincode *)
+            in(M, M3_RTR: bitstring);
+            let (txId_r: ref, =recordId, =orgId_do, composit_info: bitstring, caps: capsule, sk_ct: bitstring) = checksign(M3_RTR, svkPeer) in
+            
+            if(txId_r = txId) then
+            (    
+                (* send message M4_RTR to Requester *)
+                out(Net, senc((nonce_d, recordId, composit_info, caps, sk_ct), tls_sesskey_adm));
+                0
+            )
+        )
+    )
+    |
+    (
+        (* receive message A1_RTW from Admin *)
+        in(Net, A1_RTW: bitstring);
+        let (signed_tx_a:bitstring, dpop_token_aa: bitstring, access_token_adm: bitstring) = sdec(A1_RTW, tls_sesskey_adm) in 
+        let (accessId: ref, =recordId, =orgId_do, request_a: action, nonce_e: bitstring, apkUser: apkey, auth_token:bitstring) = checksign(signed_tx_a, svkAdm) in
+        
+        let (ppkAdm_t:pp_pkey, auth_expiry: timestamp) = pdec(access_token_adm, psk) in
+        let (url_a_a: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_aa, ppkAdm_t) in
+       
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_a_a) then
+        (          
+            get wallet(=sskAdm, =svkAdm, certAdm) in
+            let txId_rtw = hash((nonce_e, certAdm)) in
+            let signed_tx_rtr = sign((txId_rtw, request_a), sskAdm) in
+            (* send message A2_RTW to Admission Chaincode *)
+            out(M, sign((signed_tx_rtr, accessId, recordId, orgId_do, apkUser, auth_token, certAdm), sskAdm));
+            0
+        )
+    )
+    |
+    (
+        (* receive A5_RTU from Requester *)
+        in(Net, A5_RTU: bitstring);   
+        let (signed_tx_u: bitstring, dpop_token_r_u: bitstring, access_token_usr: bitstring) = sdec(A5_RTU, tls_sesskey_usr) in
+        let (accessId: ref, =orgId_do, request_as: action, nonce_f: bitstring) = checksign(signed_tx_u, svkUser) in
+
+        let (ppkUser_t: pp_pkey, auth_expiry: timestamp) = pdec(access_token_usr, psk) in
+        let (url_r_u: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_r_u, ppkUser_t) in
+
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_r_u) then
+        (          
+            get wallet(=sskUser, =svkUser, certUser) in
+            let txId_rtu = hash((nonce_f, certUser)) in
+
+            (* send message A6_RTU to Admission *)  
+            out(M, sign((txId_rtu, accessId, orgId_do, request_as, certUser), sskUser));
+
+            (* receive message A7_RTU from SDK *)
+            in(M, A7_RTU: bitstring);
+            let (=txId_rtu, =accessId, =recordId, =orgId_do, request_ap: action, apkUser: apkey, auth_token: bitstring) = checksign(A7_RTU, svkPeer) in
+           
+            (* send message A8_RTU to requester *)
+            out(Net, senc((accessId, recordId, orgId_do, request_ap, auth_token, nonce_f), tls_sesskey_usr));
+            0
+        )
+    )
+    |
+    ( 
+       
+        (* receive message M5_RTR from Requester *)
+        in(Net, M5_RTR: bitstring);
+        let (signed_tx_r: bitstring, dpop_token_r_r: bitstring, access_token_usr: bitstring) = sdec(M5_RTR, tls_sesskey_usr) in
+        let (accessId: ref, =recordId, auth_token: bitstring, =orgId_do, request_re: action, apkUser: apkey, bsOrgB_ct: bitstring, plsk_seal: bitstring, nonce_g: bitstring) = checksign(signed_tx_r, svkUser) in
+
+        let (ppkUser_t:pp_pkey, auth_expiry: timestamp) = pdec(access_token_usr, psk) in
+        let (url_r_r: bitstring, dpop_expiry: timestamp) = pverify(dpop_token_r_r, ppkUser_t) in
+        
+        if is_not_expired(auth_expiry, current_time) then
+        if is_not_expired(dpop_expiry, current_time) then
+        if is_claim_valid(url_r_r) then
+        (          
+            
+            let (plsk: pl_skey) = punwrap(plsk_seal, pskSDK) in
+            let (bsOrgB: bskey, =attrOrgB) = pdec(bsOrgB_ct, plsk) in
+            get wallet(=sskUser, =svkUser, certUser) in
+            let txId_rtr = hash((nonce_g, certUser)) in
+            let signed_tx_rtr = sign((txId_rtr, request_re), sskUser) in
+            
+            (* send message M6_RTR to Marriage Chaincode *)
+            out(M, sign((signed_tx_rtr, accessId, auth_token, recordId, orgId_do, apkUser, bsOrgB, attrOrgB, certUser), sskUser));
+
+            in(M, M7_RTR: bitstring);
+            let (txId_r: ref, =recordId, composit_info: bitstring, sk_ct: bitstring, caps: capsule) = checksign(M7_RTR, svkPeer) in
+            
+            if(txId_r = txId_rtr) then
+            (    
+                (* send message M8_RTR to Requester *)
+                out(Net, senc((nonce_g, recordId, composit_info, caps, sk_ct), tls_sesskey_usr));
+                0
+            )
+        )
+    )
+    
+).
+
+let processAdmin(abePolicy: policy, bpOrgA: bpkey, bsOrgA: bskey, apkOrgA: apkey, askOrgA : askey, pskAdm: pp_skey, ppkAdm: pp_pkey, ppkSDK: pp_pkey, sskAdm: sskey, svkAdm: svkey, apkUser : apkey) =
+(
+    (
+        (* receive message C1_GNC from SDK *)
+        in(Net, C1_GNC: bitstring);
+
+        let (access_token_adm: bitstring, orgId_adm: bitstring) = sdec(C1_GNC, tls_sesskey_adm) in
+        (
+            (* Create Access Policy *)
+            new url_c_p: bitstring;
+            new nonce: bitstring;
+            new token_expiry: timestamp;
+
+            let ap_ct = benc(pol_abac, abePolicy, bpOrgA) in  
+            let dp_ct = benc(pol_data, abePolicy, bpOrgA) in    
+
+            let ap_hash = hash(ap_ct) in
+            let dp_hash = hash(dp_ct) in
+            
+            insert ipfsStore(ap_hash, ap_ct);
+            insert ipfsStore(dp_hash, dp_ct);
+
+            (* Generate one time dpop token*)
+            let dpop_payload_cp = (url_c_p, token_expiry) in
+            let dpop_token_cp = psign(dpop_payload_cp,pskAdm) in
+            
+            (* send message P1_RTW to SDK *)
+            out(Net, senc(sign((orgId_do, ap_hash, dp_hash, nonce, dpop_token_cp, access_token_adm), sskAdm), tls_sesskey_adm));     
+
+            (* Upload Marital Information *)
+            new plsk: pl_skey;  (* one-time random symkey *)
+            new senInfo: bitstring;
+            new genInfo: bitstring;
+            new url_c_r: bitstring;
+            new sk: skey;
+            new nonce_a: bitstring;
+
+            let request_cr = create in
+
+            (* Encrypt Sensitive Info *)
+            let senInfo_ct = senc(senInfo, k) in (* encrypt dengan symkey AES *)
+            event EncryptSenInfo(senInfo_ct);
+            let composit_info = combineInfo(senInfo_ct, genInfo) in 
+            
+            (* Encrypt AES Key dengan PRE *)
+            let sk_ct = senck(k, sk) in (* encrypt symkey AES dengan symkey AES *)
+            let caps = encap(sk, apkOrgA) in
+
+            (* Encrypt ABE key *)
+            let payload = (bsOrgA, attrOrgA) in
+            let (bsOrgA_ct: bitstring) = penc(payload, plsk) in
+            let (plsk_seal: bitstring) = pseal(plsk, ppkSDK) in
+            let signed_plsk_seal = sign((plsk_seal, bsOrgA_ct), sskAdm) in
+
+            (* Generate one time dpop token*)
+            let dpop_payload_cr = (url_c_r, token_expiry) in
+            let dpop_token_cr = psign(dpop_payload_cr,pskAdm) in
+
+            let signed_tx = sign((recordId, orgId_do, composit_info, request_cr, caps, sk_ct, plsk_seal, bsOrgA_ct, nonce_a), sskAdm) in
+            (* send message M1_RTW to SDK *)
+            out(Net, senc((signed_tx, dpop_token_cr, access_token_adm), tls_sesskey_adm));
+            0
+        )
+        |
+        (
+            (* Autosync A1_RTU *)
+            (* Generate one time dpop token*)
+            new nonce_c: bitstring;
+            new url_r_u: bitstring;
+            new token_expiry: timestamp;
+
+            let request_as = autosync in
+
+            (* Generate one time dpop token*)
+            let dpop_payload_ru = (url_r_u, token_expiry) in
+            let dpop_token_ru = psign(dpop_payload_ru,pskAdm) in
+
+            let signed_tx = sign((orgId_do, request_as, nonce_c), sskAdm) in
+
+            (* send message A1_RTU to SDK *)
+            out(Net, senc((signed_tx, dpop_token_ru, access_token_adm), tls_sesskey_adm));
+            
+            in(Net, A4_RTU: bitstring);
+            let (nonce_r: bitstring, accessId: ref, =recordId, apkUser: apkey, =autosync) = sdec(A4_RTU, tls_sesskey_adm) in
+            if(nonce_r = nonce_c) then (
+                (* Approve Request **)
+                new t: threshold;
+                new s: share;
+                new auth_expiry: timestamp;
+                new url_r_r: bitstring;
+                new plsk: pl_skey;  (* create random symkey *)
+                new sN: share;
+                new nonce_d: bitstring;
+
+                let request_r = read in
+                (* Encrypt ABE key *)
+                let payload = (bsOrgA, attrOrgA) in
+                let (bsOrgA_ct: bitstring) = penc(payload, plsk) in
+                let (plsk_seal: bitstring) = pseal(plsk, ppkSDK) in
+                let signed_plsk_seal = sign((plsk_seal, bsOrgA_ct), sskAdm) in
+
+                (* Generate one time dpop token*)
+                let dpop_payload_rr = (url_r_r, token_expiry) in
+                let dpop_token_rr = psign(dpop_payload_rr,pskAdm) in
+
+                let signed_tx_r = sign((recordId, orgId_do, request_r, apkUser, bsOrgA_ct, plsk_seal, nonce_d), sskAdm) in 
+                (* send message M1_RTR to SDK  *)
+                
+                out(Net, senc((signed_tx_r, dpop_token_rr, access_token_adm), tls_sesskey_adm));
+
+                (* receive message M4_RTR from SDK *)
+                in(Net, M4_RTR: bitstring); 
+                let (=nonce_d, =recordId, composit_info: bitstring, caps_r : capsule, sk_ct_r: bitstring) = sdec(M4_RTR, tls_sesskey_adm) in
+                
+                (* Generate kfrags *)
+                let kfN = generate_kfrag(askOrgA, apkUser, t, sN) in
+                let kfid = hash(con(recordId, base64encode(apkUser))) in
+                let signed_kfN = sign_kfrag(kfN, sskAdm) in
+                
+                (* Send message X1_DPK to Proxy *)
+                out(Net, senc(sign((kfid, signed_kfN), sskAdm), tls_sesskey_adm));
+
+                new nonce_e: bitstring;
+                let auth_token: bitstring = sign((recordId, apkUser, auth_expiry), sskAdm) in
+
+                (* Generate one time dpop token*)
+                new url_a_a: bitstring;
+                let dpop_payload_aa = (url_a_a, token_expiry) in
+                let dpop_token_aa = psign(dpop_payload_aa,pskAdm) in
+
+                let signed_tx_a = sign((accessId, recordId, orgId_do, approve, nonce_e, apkUser, auth_token), sskAdm) in
+                let A1_RTW = senc((signed_tx_a, dpop_token_aa, access_token_adm), tls_sesskey_adm) in
+               
+                (* send message A1_RTW to SDK *)
+                out(Net, senc((signed_tx_a, dpop_token_aa, access_token_adm), tls_sesskey_adm));
+                
+                0
+            )
+        )
+    )
+).
+
+
+let processRequester(sskUser: sskey, svkUser: svkey, bsOrgB: bskey, pskUser: pp_skey, ppkUser : pp_pkey, askUser: askey, apkUser : apkey, ppkSDK: pp_pkey, svkAdm: svkey, apkOrgA: apkey, svkProxy: svkey) =
+(
+    new token_expiry: timestamp;
+
+    in(Net, C2_GNC: bitstring);
+   
+    let (access_token_usr: bitstring, orgId_usr: bitstring) = sdec(C2_GNC, tls_sesskey_usr) in
+    (
+        (* receive message M3_RTW from Marriage chaincode *)     
+        in(Net, (=recordId, exist_u: bitstring));
+
+        new nonce_b: bitstring;
+        new url_r_a: bitstring;
+
+        let request_a = apply in
+
+        (* === Request to view sensitive info === *)
+        (* Generate one time dpop token*)
+        let dpop_payload_ra = (url_r_a, token_expiry) in
+        let dpop_token_ra = psign(dpop_payload_ra,pskUser) in
+
+        
+        let signed_tx_r = sign((recordId, orgId_do, request_a, apkUser, nonce_b), sskUser) in
+        event UserRequestsToRead(recordId, orgId_do);
+
+        (* Send message A1_RTR to SDK *)
+        out(Net, senc((signed_tx_r, apkUser, dpop_token_ra, access_token_usr), tls_sesskey_usr));
+        0 
+    )
+    |
+    (
+        (* Generate one time dpop token*)
+        new nonce_f: bitstring;
+        new url_r_u: bitstring;
+
+        let request_as = autosync in
+
+        (* Generate one time dpop token*)
+        let dpop_payload_r_u = (url_r_u, token_expiry) in
+        let dpop_token_r_u = psign(dpop_payload_r_u,pskUser) in
+
+        (* Check request status from blockchain *)
+        let accessId: ref = hash(con(orgId_do, con(recordId, base64encode(apkUser)))) in
+        let signed_tx_u = sign((accessId, orgId_do, request_as, nonce_f), sskUser) in
+        
+        (* send message A5_RTU to SDK *)
+        out(Net, senc((signed_tx_u, dpop_token_r_u, access_token_usr), tls_sesskey_usr));
+
+        (* receive message A8_RTU from SDK *)
+        in(Net, A8_RTU: bitstring);
+        let (=accessId, =recordId, =orgId_do, request_ap: action, auth_token: bitstring, =nonce_f) = sdec((A8_RTU), tls_sesskey_usr) in
+        
+
+        new plsk: pl_skey;
+        new nonce_g: bitstring;
+        let payload = (bsOrgB, attrOrgB) in
+        let (bsOrgB_ct: bitstring) = penc(payload, plsk) in
+        let (plsk_seal: bitstring) = pseal(plsk, ppkSDK) in
+
+        let request_re = read in
+        new url_r_r: bitstring;
+
+        (* Generate one time dpop token*)
+        let dpop_payload_r_r = (url_r_r, token_expiry) in
+        let dpop_token_r_r = psign(dpop_payload_r_r,pskUser) in
+
+        let signed_tx_r = sign((accessId, recordId, auth_token, orgId_do, request_re, apkUser, bsOrgB_ct, plsk_seal, nonce_g), sskUser) in
+
+        (* view sensitive information from blockchain *)
+        (* send message M5_RTR to SDK *)
+        out(Net, senc((signed_tx_r, dpop_token_r_r, access_token_usr), tls_sesskey_usr));
+
+        (* receive message M8_RTR from SDK *)
+        in(Net, M8_RTR: bitstring);
+        let (=nonce_g, =recordId, composit_info: bitstring, caps: capsule, sk_ct: bitstring) = sdec(M8_RTR, tls_sesskey_usr) in
+        
+
+        let senInfo_ct = getSenInfo(composit_info) in
+        let genInfo = getGenInfo(composit_info) in
+        event RequestKFrag(recordId, caps, sk_ct);
+        (* === Proxy Re-encryption Phase === *)
+        (* Send message X1_PRK to Proxy *)
+        let kfid = hash(con(recordId, base64encode(apkUser))) in
+        out(Net, senc(sign((kfid, request_re), sskUser), tls_sesskey_usr));
+        
+
+        (* receive message X2_PRK from proxy *)
+        in(Net, X2_PRK: bitstring);
+        let (kfid_recv: ref, signed_kfN_stored: bitstring) = sdec(X2_PRK, tls_sesskey_usr) in
+
+        (* Send message X1_PRC to Proxy *)
+        let request_reen = reencrypt in
+        out(Net, senc(sign((signed_kfN_stored, caps, request_reen), sskUser), tls_sesskey_usr));
+
+        in(Net, X2_PRC: bitstring);
+        
+        let (c_frag: cfrag, =request_reen) = sdec(X2_PRC, tls_sesskey_usr) in
+        
+
+        let sk_recovered = pdecrk(c_frag, askUser) in
+        let k_recovered = sdeck(sk_ct, sk_recovered) in  
+        event RecoverSharedKey(c_frag, caps, sk_recovered);
+        if k_recovered = k then (
+            let (fullInfo: bitstring) = combineInfo(sdec(senInfo_ct, k_recovered), genInfo) in
+            event DecryptSenInfo(senInfo_ct, sk_recovered);
+            0
+        )
+    )
+)
+.
+
+(* Function to retrieve file from IPFS *)
+letfun retrieveIPFS(h: ref) =
+       get ipfsStore(=h, ct: bitstring) in
+       (ct) 
+.
+
+let processAccessPolicyChaincode(abePolicy: policy, svkAdm: svkey, svkUser: svkey, sskPeer: sskey, svkPeer: svkey) =
+(
+    (
+        (* receive message P2_RTW from SDK *)
+        in (AC, P2_RTW: bitstring);
+        let (txId: ref, =orgId_do, ap_hash: ref, dp_hash: ref, certAdm: certificate) = checksign(P2_RTW, svkAdm) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+        
+        if(orgId_adm = orgId_do) then (
+            insert policyLedger(orgId_do, ap_hash, dp_hash);
+            0
+        )
+    )
+    |
+    (
+        in (AC, P1_VA: bitstring);
+         
+        let (signed_tx_rtw: bitstring, =orgId_do, bsOrgA: bskey, =attrOrgA, certAdm: certificate) = P1_VA in
+
+        let (txId: ref, request_cr: action) = checksign(signed_tx_rtw, svkAdm) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+
+        get policyLedger(=orgId_do, ap_hash_do, dp_hash_do) in
+        
+        let ap_ct = retrieveIPFS(ap_hash_do) in    (* retrieve access policy from IPFS *)
+        let dp_ct = retrieveIPFS(dp_hash_do) in    (* retrieve supporting data from IPFS *)
+        let accesspolicy = bdec(ap_ct, attrOrgA, abePolicy, bsOrgA) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        let datapolicy = bdec(dp_ct, attrOrgA, abePolicy, bsOrgA) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        
+        if allowed(accesspolicy, datapolicy, admin, request_cr) then (
+            let authresult = permit in
+            (* send message P2_VA to Marriage chaincode *)
+            out(AC, sign((txId, authresult, request_cr), sskPeer));
+        0
+        )
+    )
+    |
+    (
+        (* Receive message P3_VA *)
+        in (AC, P3_VA: bitstring);
+        let (signed_tx_rtr: bitstring, =orgId_do, bsOrgA: bskey, =attrOrgA, certAdm: certificate) = checksign(P3_VA, svkPeer) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+
+        let (txId: ref, request_r: action) = checksign(signed_tx_rtr, svkAdm) in
+        
+        get policyLedger(=orgId_do, ap_hash_do, dp_hash_do) in
+        
+        let ap_ct = retrieveIPFS(ap_hash_do) in    (* retrieve access policy from IPFS *)
+        let dp_ct = retrieveIPFS(dp_hash_do) in    (* retrieve supporting data from IPFS *)
+        let accesspolicy = bdec(ap_ct, attrOrgA, abePolicy, bsOrgA) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        let datapolicy = bdec(dp_ct, attrOrgA, abePolicy, bsOrgA) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        
+        if allowed(accesspolicy, datapolicy, admin, request_r) then (
+            let authresult = permit in
+            (* send result through message P4_VA *)
+            out(AC, sign((txId, authresult, request_r), sskPeer));
+            0
+        )
+    )
+    |
+    (
+        (* Receive message P5_VA *)
+        in (AC, P5_VA: bitstring);
+        let (signed_tx_rtr: bitstring, accessId: ref, =orgId_do, bsOrgB: bskey, =attrOrgB, certUser: certificate) = checksign(P5_VA, svkPeer) in
+        let cert_content(=svkUser, orgId_usr, =user) = certUser in
+        let (txId_rtr: ref, request_re: action) = checksign(signed_tx_rtr, svkUser) in
+        get policyLedger(=orgId_do, ap_hash_do, dp_hash_do) in
+        
+        let ap_ct = retrieveIPFS(ap_hash_do) in    (* retrieve access policy from IPFS *)
+        let dp_ct = retrieveIPFS(dp_hash_do) in    (* retrieve supporting data from IPFS *)
+        
+        let accesspolicy = bdec(ap_ct, attrOrgB, abePolicy, bsOrgB) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        let datapolicy = bdec(dp_ct, attrOrgB, abePolicy, bsOrgB) in    (* decrypt access policy ciphertext using Org ABE private key *)
+        
+        if allowed(accesspolicy, datapolicy, user, request_re) then (
+            
+            let authresult = permit in
+            
+            (* send message P6_VA to Marriage chaincode *)
+            out(AC, sign((txId_rtr, authresult, request_re, user), sskPeer));
+            0
+        ) 
+    )
+).
+
+let processMarriageChaincode(svkUser: svkey, svkAdm: svkey, sskPeer: sskey, svkPeer: svkey) =
+(
+    (
+        (* === The process of storing the marital information to the blockchain. === *)
+        (* Receive Request to Write - M2_RTW *)
+        in (M, M2_RTW: bitstring);
+
+        let (signed_tx_rtw: bitstring, =recordId, =orgId_do, composit_info: bitstring, caps: capsule, sk_ct: bitstring, bsOrgA: bskey, =attrOrgA, certAdm: certificate) = checksign(M2_RTW, svkAdm) in
+        
+        let (txId: ref, request_cr: action) = checksign(signed_tx_rtw, svkAdm) in
+        
+        (* === Inspect user's attributes in X.509 Certificate === *)
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+        if orgId_do = orgId_adm then (
+            (* Validate access by Access Policy Chaincode *)
+            (* send message P1_VA to Access Policy chaincode *)
+            out(AC, (signed_tx_rtw, orgId_do, bsOrgA, attrOrgA, certAdm));
+
+            (* receive message P2_VA from Access Policy Chaincode *)
+            in (AC, P2_VA: bitstring);
+
+            let (=txId, authresult: decision, =request_cr) = checksign(P2_VA, svkPeer) in
+            
+            if authresult = permit && request_cr = create then (
+                insert marriageLedger(recordId, orgId_do, composit_info, sk_ct, caps);
+                event StoreInfo(composit_info); 
+
+                (* send message M3_RTW to Admin *)     
+                out(Net, (recordId, exist));  (* SIGNAL *)         
+                0
+            ) 
+        )        
+    )
+    |
+    (
+        in(M, M2_RTR: bitstring);
+        let (signed_tx_rtr: bitstring, =recordId, =orgId_do, apkUser: apkey, bsOrgA: bskey, =attrOrgA, certAdm: certificate) = checksign(M2_RTR, svkAdm) in
+        let (txId: ref, request_r: action) = checksign(signed_tx_rtr, svkAdm) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+        
+        (* Validate access by Access Policy Chaincode *)
+        (* Send message P3_VA to Access Policy chaincode *)
+        out(AC, sign((signed_tx_rtr, orgId_do, bsOrgA, attrOrgA, certAdm), sskPeer));
+
+        (* Receive message P4_VA from Access Policy Chaincode *)
+        in (AC, P4_VA: bitstring);
+        let (=txId, authresult: decision, =request_r) = checksign(P4_VA, svkPeer) in
+        
+        if authresult = permit && request_r = read then (
+            get marriageLedger(=recordId, =orgId_do, composit_info, sk_ct, caps) in
+            
+            (* Send M3_RTR to SDK *)
+            out(M, sign((txId, recordId, orgId_do, composit_info, caps, sk_ct), sskPeer));
+            0
+        )  
+    )
+    |
+    (
+        in(M, M6_RTR: bitstring);
+        let (signed_tx_rtr: bitstring, accessId: ref, auth_token: bitstring, =recordId, =orgId_do, apkUser: apkey, bsOrgB: bskey, =attrOrgB, certUser: certificate) = checksign(M6_RTR, svkUser) in
+        let (txId_rtr: ref, request_re: action) = checksign(signed_tx_rtr, svkUser) in
+        let (=recordId, =apkUser, token_expiry: timestamp) = checksign(auth_token, svkAdm) in
+        let cert_content(=svkUser, orgId_usr, =user) = certUser in
+
+        (* Validate access by Access Policy Chaincode *)
+        (* Send message P5_VA to Access Policy chaincode *)
+        out(AC, sign((signed_tx_rtr, accessId, orgId_do, bsOrgB, attrOrgB, certUser), sskPeer));
+
+        in(AC, P6_VA: bitstring);
+        let (=txId_rtr, authresult: decision, =request_re, role_user: role) = checksign(P6_VA, svkPeer) in
+        
+        if(authresult = permit) then (
+            if(orgId_usr <> orgId_do) then (
+                (* Send message A1_VAP to Admission chaincode *)
+                out(M, sign((signed_tx_rtr, accessId, auth_token, apkUser, certUser), sskPeer));
+
+                (* receive message A2_VAP from Marriage chaincode*)
+                in(M, A2_VAP: bitstring);
+                let (=recordId, =accessId, status_ap: action) = checksign(A2_VAP, svkPeer) in
+                
+                if(status_ap = approve) then (
+                    
+                    get marriageLedger(=recordId, =orgId_do, composit_info, sk_ct, caps) in
+                    event AccessToSenInfo(accessId, recordId, approve, apkUser);
+                    (* send message M7_RTR to SDK *)
+                    out(M, sign((txId_rtr, recordId, composit_info, sk_ct, caps), sskPeer));
+                    
+                    0 
+                )
+            )
+        )
+    )
+).
+
+let processAdmissionChaincode(svkUser: svkey, svkAdm: svkey, sskPeer: sskey, svkPeer: svkey) =
+(
+    (
+        (* receive message A2_RTR from SDK *)
+        in (M, A2_RTR: bitstring);
+        
+        let (signed_tx_rtr: bitstring, =recordId, =orgId_do, apkUser: apkey, certUser: certificate) = checksign(A2_RTR, svkUser)  in
+        let (txId_rtr: ref, request_a: action) = checksign(signed_tx_rtr, svkUser) in
+        let cert_content(=svkUser, orgId_usr, =user) = certUser in
+        let accessId: ref = hash(con(orgId_do, con(recordId, base64encode(apkUser)))) in
+        new notify: bitstring;
+        new notoken: bitstring;
+        insert admissionLedger(accessId, recordId, orgId_do, request_a, apkUser, notoken);
+
+        (* Receive A2_RTU from Admin*)
+        in(M, A2_RTU: bitstring);
+        
+        let (signed_tx_rtu: bitstring, =orgId_do, certAdm: certificate) = checksign(A2_RTU, svkAdm) in
+        
+        let (txId_rtu: ref, request_as: action) = checksign(signed_tx_rtu, svkAdm) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+        
+        if(request_as = autosync) then 
+        (
+            get admissionLedger(accessId, recordId, =orgId_do, request, apkUser, token) in
+           
+            (* send message A3_RTU to SDK *)
+            out(M, (txId_rtu, accessId, recordId, apkUser, autosync));
+            0
+        )
+    )
+    |
+    (
+        (* receive message A2_RTW from SDK *)
+        in (M, A2_RTW: bitstring);
+        let (signed_tx_rtr: bitstring, accessId: ref, =recordId, =orgId_do, apkUser: apkey, auth_token: bitstring, certAdm: certificate) = checksign(A2_RTW, svkAdm) in
+        let cert_content(=svkAdm, orgId_adm, =admin) = certAdm in
+        let (txId_rtw: ref, request_a: action) = checksign(signed_tx_rtr, svkAdm) in
+
+        if(orgId_adm = orgId_do && request_a = approve) then (
+            insert admissionLedger(accessId, recordId, orgId_do, approve, apkUser, auth_token);
+            event AdminApproveRequest(recordId, orgId_do);
+
+            (* Get request to update from requester A6_RTU *)
+            in(M, A6_RTU:bitstring);
+            let (txId_rtu: ref, =accessId, =orgId_do, request_as: action, certUser: certificate) = checksign(A6_RTU, svkUser) in
+            let cert_content(=svkUser, orgId_usr, =user) = certUser in
+            
+            if(request_as = autosync) then 
+            (
+                get admissionLedger(=accessId, =recordId, =orgId_do, =approve, =apkUser, =auth_token) in 
+                event RequesterRequestApproved(accessId, recordId, approve, apkUser);
+                (* send message A7_RTU to SDK *)
+                out(M, sign((txId_rtu, accessId, recordId, orgId_do, approve, apkUser, auth_token), sskPeer));
+                0
+            )
+            
+        )
+    )
+    |
+    (
+        (* receive message A1_VAP from Marriage chaincode *)
+        in (M, A1_VAP: bitstring);
+        
+        let (signed_tx_rtr: bitstring, accessId: ref, auth_token: bitstring, apkUser: apkey, certUser: certificate) = checksign(A1_VAP, svkPeer)  in
+        
+        let cert_content(=svkUser, orgId_usr, =user) = certUser in
+        let (txId_rtr: ref, request_re: action) = checksign(signed_tx_rtr, svkUser) in
+        
+        get admissionLedger(=accessId, =recordId, =orgId_do, =approve, =apkUser, =auth_token) in 
+        let (=recordId, =apkUser, auth_expiry: timestamp) = checksign((auth_token), svkAdm) in
+
+        new current_time: timestamp;
+
+        if is_not_expired(auth_expiry, current_time) then
+        (
+            (* send message A2_VAP to Marriage chaincode*)
+            out(M, sign((recordId, accessId, approve), sskPeer));
+            0
+        )
+    )
+).
+
+let processProxy(svkAdm: svkey, svkUser: svkey, sskProxy: sskey) = 
+    in(Net, (X1_DPK: bitstring));
+    let (kfid: ref, signed_kfN: bitstring) = checksign(sdec(X1_DPK, tls_sesskey_adm), svkAdm) in
+    insert proxyStore(kfid, signed_kfN);
+
+    (* receive message X1_PRK from requester *)
+    in(Net, X1_PRK: bitstring);
+    let (kfid_recv: ref, request_re: action) = checksign(sdec(X1_PRK,tls_sesskey_usr), svkUser) in
+    
+    get proxyStore(=kfid_recv, signed_kfN_stored) in
+    (* send Kfrag to Data Requester - X2_PRK *)
+    out(Net, senc((kfid_recv, signed_kfN_stored), tls_sesskey_usr));
+
+    (* Receive message X1_PRC from data requester *)
+    in(Net, X1_PRC: bitstring);
+    let (signed_kfN: bitstring, caps_r: capsule, request_reen: action) = checksign(sdec(X1_PRC,tls_sesskey_usr), svkUser) in
+    let kfN = verify_kfrag(signed_kfN, svkAdm) in
+    let c_frag = reenc_c(kfN, caps_r) in
+    
+    event Reencryption(recordId, kfN, caps_r);
+    (* send message X2_PRC to data requester *)
+    out(Net, senc((c_frag, request_reen), tls_sesskey_usr));
+0.
+
+process
+    (* Admin - Paseto public pairing key *)
+    new pskAdm : pp_skey; (* generate asymmetric key for Organization A *)
+    let ppkAdm = ppk(pskAdm) in out (Net , ppkAdm); 
+
+    (* Data Requester - Paseto public pairing key *)
+    new pskUser : pp_skey; (* generate asymmetric key for Organization A *)
+    let ppkUser = ppk(pskUser) in out (Net , ppkUser); 
+
+    (* SDK - Paseto public pairing key *)
+    new pskSDK : pp_skey; (* generate asymmetric key for Organization A *)
+    let ppkSDK = ppk(pskSDK) in out (Net , ppkSDK); 
+
+
+
+    (* Organization A - pairing key *)
+    new askOrgA : askey; (* generate asymmetric key for Organization A *)
+    let apkOrgA = apk(askOrgA) in out (Net , apkOrgA );
+
+    (* Organization B - pairing key *)
+    new askOrgB : askey; (* generate asymmetric key for Organization B *)
+    let apkOrgB = apk(askOrgB) in out (Net , apkOrgB );
+
+    (* Generate ABE public key and private key *)
+    
+    new abePolicy: policy;          (* Policy to decrypt for ABE *)
+    let bpOrgA = bpk(bmkOrgA) in		(* deive public key from master key *)
+    let bsOrgA = bsk(attrOrgA, bmkOrgA) in 		(* generate Organization A secet key from master key *)
+    let bsOrgB = bsk(attrOrgB, bmkOrgA) in 		(* generate Organization B secet key  from master key *)
+
+    (* Certificate stored on SDK wallet *)
+
+    new certUser: certificate;
+
+    (* Admin signing key pairs *)
+    new sskAdm: sskey;       (* Private key *)
+    let svkAdm = svk(sskAdm) in out(Net, svkAdm);     (* Public key *)    
+
+    (* Data Requester signing key pairs *)
+    new sskUser: sskey;       (* Private key *)
+    let svkUser = svk(sskUser) in out(Net, svkUser);     (* Public key *)
+
+    (* Proxy signing key pairs *)
+    new sskProxy: sskey;       (* Private key *)
+    let svkProxy = svk(sskProxy) in out(Net, svkProxy);     (* Public key *)
+
+    (* Peer signing key pairs *)
+    new sskPeer: sskey;       (* Private key *)
+    let svkPeer = svk(sskPeer) in out(Net, svkPeer);     (* Public key *)
+
+
+
+    (* Data Requester - pairing key *)
+    new askUser : askey;
+    let apkUser = apk(askUser) in out (Net,apkUser);
+
+    ( 
+    processAdmin(abePolicy, bpOrgA, bsOrgA, apkOrgA, askOrgA, pskAdm, ppkAdm, ppkSDK, sskAdm, svkAdm, apkUser) | 
+    processRequester(sskUser, svkUser, bsOrgB, pskUser, ppkUser, askUser, apkUser, ppkSDK, svkAdm, apkOrgA, svkProxy) |
+    processSDK(ppkSDK, ppkAdm, ppkUser, pskSDK, sskAdm, svkAdm, sskUser, svkUser, svkPeer) |
+    processAccessPolicyChaincode(abePolicy, svkAdm, svkUser, sskPeer, svkPeer) |
+    processAdmissionChaincode(svkUser, svkAdm, sskPeer, svkPeer) |
+    processMarriageChaincode(svkUser, svkAdm, sskPeer, svkPeer) |
+    processProxy(svkAdm, svkUser, sskProxy)
+    )
